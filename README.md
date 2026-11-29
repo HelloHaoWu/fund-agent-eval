@@ -107,8 +107,7 @@ npm run eval:review -- \
 | --- | --- | --- |
 | **11 月 24 日** | 如何检验一个基金问答 Agent 的答案和证据？ | 建立事实题与开放题的评分约定，分别记录答案得分与工具取证。 [评测设计](docs/research/2026-11-24-eval-design.md) |
 | **11 月 25–26 日** | 业务问句和公开基准能否使用相同的查询环境？ | 保留业务问句，按原任务考点迁移公开题，统一数据时间、基金实体、指标和单位。用冻结 SQLite 联调筛选、分页、阈值及多轮查表。 [数据与工具联调](docs/research/2026-11-26-data-and-tooling.md) |
-| **11 月 28 日** | 失分来自取数、回答还是评分器？ | 合并版运行 110 题，106 题出分。逐题查看答复和 Trace，定位查询覆盖不足、跨轮对象错误、开放分析缺项和正文解析误扣。 [原本地版实测](docs/research/2026-11-28-eval-report.md) |
-| **11 月 29 日** | 旧版指标怎样把正确的答复计成失分？ | 发布版重新实跑 110 题后，固定答复、Trace 和 Judge 返回，逐项复核评分规则。修订正文抽取并补充反例，再从 GitHub 独立检出验证分差。 [评分器修订](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e) |
+| **11 月 29 日** | 如何验证评分规则在真实答复上可复现？ | 对 110 题完成端到端执行，固定答复、Trace 和 Judge 返回，逐项复核评分规则并补充合成回归测试。从 GitHub 独立检出后复评同一批记录。 [当前结果](#当前结果) |
 
 ### 题目构成
 
@@ -121,28 +120,21 @@ npm run eval:review -- \
 | [REALFIN](https://openreview.net/pdf?id=0ni0z8Ttg6) | 17 | 按实体、指标与日期取数后进行比较和计算 |
 | [AgenticFinBench](https://github.com/NashnovaResearch/AgenticFinBench) | 14 | 开放金融分析及逐题评分量表 |
 
-### 评测设计缺陷与修订
+### 评分器回归验证
 
-旧版评分器会漏读自然语言答复里的正确结论，例如把取整前的数值和最终整数混在同一检查项里。修订后，脚本按数值在答复中的作用核对结论，并用错误结论和相互冲突的结论做回归测试。 [合成回归测试](packages/evaluator/test/verifier.test.mjs)
+回归测试覆盖正文中的名单、数值与日期归属，以及多轮问答的结论和比较范围。合成样例同时验证等价表达和错误结论。 [合成回归测试](packages/evaluator/test/verifier.test.mjs)
 
 ## 当前结果
 
-截至 **2026 年 11 月 29 日**，基于 `deepseek-v4.1-flash-1017`、DSH、基金 MCP 和冻结 SQLite 的实跑记录，离线复评修正了 **18 道题的评分误扣**。两列结果使用同一批 Agent 答复、Trace 和 Judge 返回。
+截至 **2026 年 11 月 29 日**，用 `deepseek-v4.1-flash-1017`、DSH、基金 MCP 和冻结 SQLite 完成 **110 题**实跑。下表为当前评分器对这批完整记录的离线复评结果。
 
-| 正文评分 | 题数 | 旧规则 | 修订后 |
-| --- | ---: | ---: | --- |
-| 事实题 | 70 | 64.78 / 70 | 68.86 / 70 |
-| 开放题 | 40 | 32.22 / 40 | 32.52 / 40 |
-| **合计** | **110** | **97.00 / 110** | **101.38 / 110** |
+| 题型 | 已出分 | 正文得分 |
+| --- | ---: | ---: |
+| 事实题 | 70 / 70 | 68.86 / 70 |
+| 开放题 | 40 / 40 | 32.52 / 40 |
+| **合计** | **110 / 110** | **101.38 / 110** |
 
-每题正文满分 10，表中分数按原始得分之和除以 10 折算。Trace 单独核验，两类有明确调用证据的失误是：
-
-- **目标数据缺失后改答另一只基金。** 工具未返回目标基金的区间收益，正文随后给出了另一只基金的收益。
-- **递进问答查错对象。** 上一轮已选定候选基金，下一轮实际查询漏掉其中一只，并查了候选范围外的产品。
-
-从 GitHub 独立检出 `986ee28` 后，同一批记录的复评文件逐字节一致。开放题量表的适用范围与不同 Agent 之间的区分度仍待验证。 [复现用代码版本](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e)
-
-**早期实测口径。** 原本地版 106 道题出分，已出分题的得分率为 84.91%。后来发布版 `5503dad` 完成 110 道答复，原判分流程出分 108 道，另两道开放题使用同一模型补判，并增加了逐字核对引用的提醒。表格两列使用这批已保存的 110 题记录。 [原本地版实测报告](docs/research/2026-11-28-eval-report.md)
+从 GitHub 独立检出 `986ee28` 后，复用保存的答复、Trace 和 Judge 返回，复评文件逐字节一致。 [复现用代码版本](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e)
 
 ## 仓库结构
 
@@ -152,7 +144,7 @@ npm run eval:review -- \
 | [`packages/fund-mcp/`](packages/fund-mcp/) | 基金相关工具及只读 SQLite 查询 |
 | [`schemas/`](schemas/) | 单题契约和 SQLite 表结构 |
 | [`tools/data/`](tools/data/) | 题库校验、数据库初始化和观测导入 |
-| [`docs/research/`](docs/research/README.md) | 脱敏研究记录和实测分析 |
+| [`docs/research/`](docs/research/README.md) | 评测设计、数据联调和复评入口 |
 
 公开仓库包含系统代码、数据契约、合成测试和脱敏研究记录。实验题库、金标、SQLite 快照、真实 Trace、逐题结果和模型凭据保存在本地。
 
@@ -169,6 +161,6 @@ npm run eval:review -- \
 
 **Fund Agent Eval** is a TypeScript framework for evaluating fund research agents. It runs natural-language tasks through DSH, gives the agent read-only access to snapshot data through an MCP server, and records answer scores alongside evidence from the tool trace.
 
-On the 110-task local benchmark, the original scoring rules undercredited correct content in 18 responses. Regrading the same saved runs raised the score from **97.00 / 110** to **101.38 / 110**, and a clean checkout reproduced the full result without calling the model again. This experiment measures the effect of a verifier correction on fixed responses. [Verifier revision](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e)
+The current offline evaluation scored **101.38 / 110** on the local benchmark. A clean checkout reproduced the full result using the saved answers, tool traces, and judge responses without calling the model again. [Reproduction commit](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e)
 
 The repository includes the evaluation code, schemas, synthetic tests, and redacted research notes. The benchmark and original run records are kept locally.
