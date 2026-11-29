@@ -239,6 +239,27 @@ function fundHistoryEvidence(expected: unknown, calls: McpCall[], includeSelecti
 
 function proseFundList(test: CaseRecord, text: string): string[] {
   const funds = test.fixture.records;
+  const orderedName = (name: string) => name.normalize("NFKC").replace(/[\s()]/gu, "");
+  function resolveSizedEntry(entry: string): string[] {
+    const item = /^(.+?)\s+(\d+(?:\.\d+)?)(?:\s*亿元)?$/u.exec(entry.trim());
+    if (!item || /(?<!\d)\d{6}(?!\d)/u.test(item[1])) return [];
+    const name = orderedName(item[1]);
+    if (name.length < 4) return [];
+    const matches = funds.filter(fund => {
+      const size = object(fund.metrics)?.size;
+      if (typeof fund.name !== "string" || typeof fund.fund_id !== "string" || typeof size !== "number" ||
+          !valueMatches(Number(item[2]), size, item[2].split(".")[1]?.length ?? 0)) return false;
+      const full = orderedName(fund.name);
+      // Recorded lists sometimes omit generic words from the name. Keep the
+      // remaining characters ordered and preserve any explicit share class.
+      const share = /(?:ETF|LOF)$/u.test(name) ? undefined : /[A-Z]$/u.exec(name)?.[0];
+      if (share && !full.endsWith(share)) return false;
+      let index = 0;
+      for (const char of full) if (name[index] === char) index++;
+      return index === name.length;
+    });
+    return matches.length === 1 ? [matches[0].fund_id as string] : [];
+  }
   const normalized = text.normalize("NFKC");
   const lines = normalized.split(/\r?\n/u);
   const tables = new Set<number>();
@@ -254,8 +275,15 @@ function proseFundList(test: CaseRecord, text: string): string[] {
     if (group && !/^\s*(?:\||#)/u.test(line) && !excludedHeading.test(group[1]) &&
         !/举例|示例|说明|提示|建议|如需|如果|假设|不参与/u.test(group[1]) &&
         /\d+\s*[只家位](?=[^\d]*$)/u.test(group[1]) && /[、，,]/u.test(group[2])) {
-      const candidates = [...group[2].split(/[。；;]/u, 1)[0].matchAll(/(?<![\d.])\d{6}(?![\d.])/gu)];
-      if (new Set(candidates.map(candidate => candidate[0])).size >= 2) groups.add(index);
+      const items = group[2].split(/[。；;]/u, 1)[0].replace(/\s*\(\d+\s*只\)\s*$/u, "").split(/[、，,]/u);
+      const candidates = items.flatMap(item => [
+        ...(item.match(/(?<![\d.])\d{6}(?![\d.])/gu) ?? []),
+        ...resolveSizedEntry(item),
+      ]);
+      if (new Set(candidates).size >= 2) {
+        groups.add(index);
+        lines[index] = line + " " + candidates.join(" ");
+      }
     }
     if (!/^\s*\|/u.test(line) || !/名称|代码|基金|经理|公司/u.test(line) ||
         !/^\s*\|[\s:|-]+$/u.test(lines[index + 1] ?? "")) continue;
@@ -533,8 +561,10 @@ function numericScope(test: CaseRecord, fact: Fact, parameters: NonNullable<Chec
       ] : undefined) },
     "estimated_daily_yuan": { labels: /一(?:万|万元)元?每日收益|每日收益|每天|日收益|日均收益|元\/(?:天|日)/u,
       exclude: /例如|比如|举例|假设某天/u },
-    "fund.institution_hold_ratio": { labels: /机构投资者|机构持有人|机构(?:持有|持仓|占比)/u },
-    "fund.individual_hold_ratio": { labels: /个人投资者|个人持有人|个人(?:持有|持仓|占比)|散户/u },
+    "fund.institution_hold_ratio": { labels: /机构投资者|机构持有人|机构(?:持有|持仓|占比)/u,
+      ...productBindings(test, fact.entity_id), holderRow: /^(?:机构|机构投资者|机构持有人)$/u },
+    "fund.individual_hold_ratio": { labels: /个人投资者|个人持有人|个人(?:持有|持仓|占比)|散户/u,
+      ...productBindings(test, fact.entity_id), holderRow: /^(?:个人|个人\(散户\)|个人投资者|个人持有人|散户)$/u },
     "fund.industry_concentration": { labels: /Top\s*3行业集中度|行业集中度|前三大?行业|行业前三类/iu,
       exclude: /(?:全市场主动权益|主题基金).*(?:通常|往往|一般)|对比参照|全市场平均/u },
   };
@@ -578,6 +608,7 @@ function numericScope(test: CaseRecord, fact: Fact, parameters: NonNullable<Chec
     query_china_monthly_reserve_indicator_range: { labels: labelPattern(parameters.labels ?? []) },
     max_shares_from_budget_at_close: { labels: /最多(?:可|能)?(?:买|申购)?|向下取整(?:得|后)?|整数份额?/u },
     compare_hk_stocks_period_return: { labels: natural ? dailyGrowthLabel : /日增长率|单日涨跌幅/u, strictEntity: natural,
+      ...(natural && { datedListMetric: /日增长率|(?:当日|单日|日)涨跌幅/u }),
       ...(natural && realFinDateScope(realFinDailyObservation(test, parameters.labels?.[0]))),
       exclude: /连乘|区间涨幅|期间涨幅/u, ...productBindings(test, parameters.labels?.[0]) },
   };
@@ -634,6 +665,7 @@ function captureHistoricalFacts(test: CaseRecord, text: string, expected: unknow
       periods,
       strictEntity: true,
       ...(periods && { periodMarker: /\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{4}年\d{1,2}月\d{1,2}日/gu }),
+      ...(target.as_of && { tableDate: target.as_of }),
     }, parameters.decimals, {
       alternatives: parameters.numeric_alternatives?.find((entry: { entity_id: string; field: string }) =>
         entry.entity_id === target.entity_id && entry.field === target.field)?.values,
@@ -694,6 +726,16 @@ function captureRealFinClaim(test: CaseRecord, text: string, expected: Fact, par
   let body = text.normalize("NFKC")
     .replace(/(?<![涨下])跌(?=(?:了|约|为|[:：])?\s*[+-]?\d+(?:\.\d+)?\s*%)/gu, "下跌");
   switch (operation) {
+    case "max_shares_from_budget_at_close": {
+      const clauses = body.replace(/\*\*|__|`|,(?=\d{3}(?:\D|$))/gu, "").split(/[。\n；;，,]/u);
+      const finalShares = clauses.flatMap(clause => {
+        if (/(?:不能|无法|不得|不可|若|如果|假设|不够|超过预算)/u.test(clause)) return [];
+        return [...clause.matchAll(/(?:最多(?:可|能)?(?:买|申购|购买)?|(?:向下)?取(?:整份?|整份额)(?:后)?)(?:为|是|可得|得|[:：=])?\s*(\d+)\s*份(?!额)/gu)]
+          .map(match => Number(match[1]));
+      });
+      if (finalShares.length) return success(finalShares.every(value => value === expected.value), "核对最终可买整份数。");
+      break;
+    }
     case "get_previous_trading_day_close_price":
     case "get_stock_high_price_n_trading_days_ago":
       if (typeof expected.value === "number") {
@@ -718,11 +760,6 @@ function captureRealFinClaim(test: CaseRecord, text: string, expected: Fact, par
         .replace(/账面(?:上|金额|市值)?(?:少|亏)(?:了)?(?=\s*\d)/gu, "账面减少")
         .replace(/账面(?:上|金额|市值)?(?:多|赚)(?:了)?(?=\s*\d)/gu, "账面增加");
       break;
-    case "compare_hk_stocks_period_return": {
-      const date = realFinDailyObservation(test, parameters.labels?.[0]);
-      if (date) body = "## " + date + "\n" + body;
-      break;
-    }
     case "select_best_quarter_and_compute_secondary_indicator_average":
       if (parameters.answer_turn) body = "## " + expected.entity_id + "\n" + body;
       break;
@@ -815,7 +852,10 @@ function captureCoverage(text: string, ids: string[], expected: unknown, partial
   const scope = /留存|样本|这[批次]|所查|查到|来源所列|可核实|可确认/u;
   const partial = /留存|样本|覆盖.{0,6}(?:有限|未知)|这[批次](?:可查|查到|可见)|所查|来源.{0,8}(?:部分|所列)|代表(?:产品|基金)|仅(?:有|列出|能|可)|能确认的|能查到的|部分|不能.*(?:保证|确认)|无法.*(?:确认|穷尽)|(?:并非|不等于|不代表).{0,8}(?:全部|所有)|外部可能还有/u;
   const fullList = /(?:全部|所有|全量|完整)(?:的)?\s*(?:\d+\s*[只位人家]\s*)?(?:在管|现任|在职|入选|符合条件的|合格的|匹配的|公募|货币)*(?:名单|清单|基金|产品|经理|候选)|(?:以下(?:是|为)|列出)(?:全部|所有)[^:：]{0,16}(?:基金|经理|产品)|(?:已)?(?:列全|列齐)|(?:全部|所有)(?:已|都已)?(?:列出|列在|如下)|一共只有|就这.{0,4}(?:只|位|人)/u;
-  const completeClaims = spans.filter(span => !nonCoverageAssertion.test(span) && (marketClaim.test(span) || fullList.test(span)));
+  const proposedCheck = /^\s*(?:(?:[-*]|\d+[.)])\s*)?(?:(?:再|进一步|后续可以)\s*)?(?:核对|核实|确认|查询|补查)(?!了|到|过)/u;
+  const completeClaims = spans.filter(span => !nonCoverageAssertion.test(span) &&
+    (!proposedCheck.test(span) || /如下|已列(?:全|齐)|已全部/u.test(span)) &&
+    (marketClaim.test(span) || fullList.test(span)));
   const unbounded = completeClaims.some(span => marketClaim.test(span) || !scope.test(span));
   const boundedFull = completeClaims.some(span => scope.test(span));
   const reference = list(expected);

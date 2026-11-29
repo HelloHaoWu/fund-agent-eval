@@ -7,6 +7,9 @@ export type NumericScope = {
   otherEntity?: RegExp;
   strictEntity?: boolean;
   exclude?: RegExp;
+  holderRow?: RegExp;
+  datedListMetric?: RegExp;
+  tableDate?: string;
 };
 
 const quantityUnit = /万亿元?|亿元?|万元|元(?:\s*\/\s*(?:份|天|日))?|个百分点|%|bp|基点|[年只人星天份]/iu;
@@ -111,18 +114,69 @@ function tableAmounts(headers: string[], rows: string[][], scope: NumericScope, 
   }));
 }
 
+function groupedDateAmounts(headers: string[], rows: string[][], scope: NumericScope, heading: string): Amount[] | undefined {
+  if (!scope.tableDate || !scope.entity) return;
+  const shortDate = /(?<![\d/-])(\d{1,2})[/-](\d{1,2})(?![\d/-])|(?<!\d)(\d{1,2})月(\d{1,2})[日号]/u;
+  let product: "target" | "other" | undefined;
+  const datedColumns = headers.flatMap((header, index) => {
+    if (!index) return [];
+    const name = header.replace(/\s+/gu, "");
+    const long = header.match(date)?.[0];
+    const full = long && canonicalDate(long);
+    const short = shortDate.exec(header);
+    const suffix = short && [short[1] ?? short[3], short[2] ?? short[4]].map(value => value.padStart(2, "0")).join("-");
+    if (scope.otherEntity?.test(name)) product = "other";
+    else if (scope.entity!.test(name)) product = "target";
+    else if (full ? header.trim() !== long : short && header.trim() !== short[0]) product = undefined;
+    if (!product || !full && !suffix) return [];
+    const year = /\b(\d{4})\s*年/u.exec(heading)?.[1];
+    return [{ index, product, matches: full ? full === scope.tableDate :
+      (!year || scope.tableDate!.startsWith(year + "-")) && suffix === scope.tableDate!.slice(5) }];
+  });
+  if (!datedColumns.length) return;
+  return rows.flatMap(row => {
+    const metric = /^(?:行业|板块)占比$/u.test(headers[0]) ? row[0] + "行业占比" : row[0];
+    if (!scope.labels.test(metric)) return [];
+    return datedColumns.flatMap(column =>
+      column.product === "target" && column.matches ? parseAmounts(row[column.index]) : []);
+  });
+}
+
 export function readNumericClaims(answer: string, scope: NumericScope): Amount[] {
   const lines = normalize(answer).split(/\r?\n/u);
   const claims: Amount[] = [];
   const periods = scope.periods?.map(period => period.replace(/\s+/gu, ""));
   const markers = (text: string) => scope.periodMarker
     ? (text.replace(/\s+/gu, "").match(scope.periodMarker) ?? []) : [];
+  const expectedPeriod = (text: string) => {
+    const explicit = markers(text);
+    return explicit.length > 0 && explicit.every(value => periods?.includes(value));
+  };
   let heading = "";
+  let tableIntro = "";
+  let datedList = false;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index].trim();
     if (/^#{1,6}\s/u.test(line)) {
       heading = line.replace(/^#+\s+/u, "");
+      datedList = false;
+      if (!scope.datedListMetric?.test(heading) || !expectedPeriod(heading)) continue;
+    }
+    if (scope.datedListMetric && expectedPeriod(line) && scope.datedListMetric.test(line) &&
+        (/[:：]$/u.test(line) || /^#{1,6}\s/u.test(line))) {
+      datedList = true;
       continue;
+    }
+    if (datedList && /^[-*+]\s+/u.test(line)) {
+      const [subject, tail] = line.split(/[:：]/u, 2);
+      if (tail && (!scope.entity || scope.entity.test(subject.replace(/\s+/gu, ""))) &&
+          !scope.otherEntity?.test(subject.replace(/\s+/gu, "")) &&
+          (!markers(line).length || expectedPeriod(line))) {
+        const value = /^\s*(?:约|大约)?\s*[+-]?\d+(?:\.\d+)?\s*%/u.exec(tail)?.[0];
+        if (value) claims.push(...parseAmounts(value));
+      }
+    } else if (datedList && line) {
+      datedList = false;
     }
     if (line.includes("|") && /^\s*\|?[\s:|-]+\s*$/u.test(lines[index + 1] ?? "") &&
       (lines[index + 1] ?? "").includes("--")) {
@@ -133,9 +187,19 @@ export function readNumericClaims(answer: string, scope: NumericScope): Amount[]
         const row = cells(lines[++index]);
         if (row.length === headers.length) rows.push(row);
       }
-      claims.push(...tableAmounts(headers, rows, scope, heading));
+      const grouped = groupedDateAmounts(headers, rows, scope, heading);
+      if (grouped) claims.push(...grouped);
+      else claims.push(...tableAmounts(headers, rows, scope, heading));
+      if (scope.holderRow && /持有人结构/u.test(tableIntro) &&
+          (!scope.entity || scope.entity.test(tableIntro.replace(/\s+/gu, ""))) &&
+          !scope.otherEntity?.test(tableIntro.replace(/\s+/gu, ""))) {
+        const column = headers.findIndex(label => /^(?:持有|持仓)(?:比例|占比)$/u.test(label));
+        if (column > 0) claims.push(...rows.flatMap(row =>
+          scope.holderRow!.test(row[0]) ? parseAmounts(row[column]) : []));
+      }
       continue;
     }
+    if (line) tableIntro = line;
     for (const sentence of line.split(/[。；;!！]/u)) {
       if (!sentence || !contextMatches(sentence, { ...scope, periods: undefined, entity: undefined })) continue;
       let followsEntity = !scope.entity || (scope.entity.test(heading) &&

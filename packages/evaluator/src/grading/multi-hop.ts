@@ -184,9 +184,23 @@ const excluded = /不(?:参与|纳入|作比较|计入|采用|应使用|应采�
 const comparePredicate = /最(?:[高低大小多少早先强优好]|靠前)|更(?:[高低大小多少快早强优好]|靠前)|高(?:出|了)?(?=[+-]?\d+(?:\.\d+)?个百分点)|为正|[正负]增长|符合|满足|达标|入选|选中|选出|排名第一|排(?:名)?第[一二三123]|第[一二三123]名|(?:首(?:次|个)|第一次)(?:同时)?(?:出现|达到|超过|低于|满足|符合)/u;
 const topGroup = /(?:前|最(?:高|低|早|好|多)的|最早成立的)([两二三四234])(?:名|位|只|个|家|天|日|款)/u;
 const listBinding = /^的?(?:产品|基金|ETF|日期|交易日|候选)?(?:是|为|包括|分别是|分别为|依次是|依次为|[:=])[:=]?/iu;
-const declaredList = /^的?(?:产品|基金|ETF|日期|交易日|候选)?的?(?:(?:如下|如下表|见下表|列在下面)[:=]?|(?:是|为|包括|分别是|分别为|依次是|依次为)?[:=])$/iu;
+const declaredList = /^的?(?:产品|基金|ETF|日期|交易日|候选)?的?(?:(?:如下|如下表|见下表|列在下面|是|为)[:=]?|(?:包括|分别是|分别为|依次是|依次为)?[:=])$/iu;
 const proseParts = (line: string) => canon(line).replace(/^#{1,6}|^[-*](?!\d)/u, "")
   .split(/[；;。！!？?]/u).filter(Boolean);
+
+function mainHopLines(lines: string[]): string[] {
+  const result: string[] = [];
+  let appendix = false;
+  for (const line of lines) {
+    const plain = canon(line).replace(/^#+/u, "");
+    if (/^(?:顺便补充对照|补充对比(?:这|这几|这四|周边)|参考附近|我另外核对(?:了)?前几轮)/u.test(plain)) appendix = true;
+    if (/^(?:最终(?:结论|答案)|更正(?:结论|答案)?|修正(?:结论|答案)?)(?:是|为|:)/u.test(plain) || resultLabel.test(line)) appendix = false;
+    if (appendix) continue;
+    if (/^(?:如果所指|若你问的其实是|如果你问的其实是)/u.test(plain)) continue;
+    result.push(line.replace(/(?:如果所指|若你问的其实是|如果你问的其实是)[^。]*。?/gu, ""));
+  }
+  return result;
+}
 
 function mentionedSpans(text: string, choices: HopChoice[]) {
   return choices.flatMap(({ value, aliases }) => [value, ...(aliases ?? [])].flatMap(alias => {
@@ -211,9 +225,16 @@ function datesIn(text: string): string[] {
       m.padStart(2, "0") + "-" + d.padStart(2, "0")) : date);
 }
 
+function metricColumnDate(header: string): string | undefined {
+  const match = /^(?:(\d{4})-)?(\d{1,2})-(\d{1,2})(?:当日|单日|日)?(?:涨跌幅|涨幅|跌幅|增长率)(?:\(%\))?$/u.exec(header);
+  if (!match) return;
+  return [match[1], match[2].padStart(2, "0"), match[3].padStart(2, "0")].filter(Boolean).join("-");
+}
+
 function dateRole(text: string, index: number, end: number) {
-  return releasePrefix.test(text.slice(0, index)) || releaseSuffix.test(text.slice(end)) ? "release"
-    : endpointPrefix.test(text.slice(0, index)) ? "endpoint" : "candidate";
+  const before = text.slice(0, index);
+  return /(?:下一(?:次|个)?(?:公布|发布|披露)(?:净值)?|次日)\($/u.test(before) || endpointPrefix.test(before) ? "endpoint"
+    : releasePrefix.test(before) || releaseSuffix.test(text.slice(end)) ? "release" : "candidate";
 }
 
 function primaryMentions(text: string, choices: HopChoice[], separateReleaseDates: boolean) {
@@ -232,7 +253,7 @@ function metricValues(text: string, labels: string[][], implicitPercentage = fal
   const hits = [...text.matchAll(labelPattern)];
   return hits.flatMap((hit, position) => {
     const tail = text.slice(hit.index + hit[0].length, hits[position + 1]?.index);
-    const expression = tail.match(/^(?:率|占比|比例|仓位)?(?:\(%\))?(?:分别|为|是|占|达到|为约|约为|约|[:=≈]|\(|下跌|下滑|负|下降)*([+-]?\d+(?:\.\d+)?)(%)?/u);
+    const expression = tail.match(/^(?:率|占比|比例|仓位)?(?:\(%\))?(?:分别|为|是|占|达到|为约|约为|约|前|[:=≈]|\(|上涨|下跌|下滑|负|下降)*([+-]?\d+(?:\.\d+)?)(%)?/u);
     if (!expression || !expression[2] && (!implicitPercentage || /^\d{4}-\d/u.test(tail.slice(expression.index)))) return [];
     const amount = percentages(expression[1] + "%")[0];
     if (/下跌|下降|下滑|负/u.test(expression[0]) && !expression[1].startsWith("+")) amount.value = -Math.abs(amount.value);
@@ -267,19 +288,25 @@ function naturalRows(lines: string[], choices: HopChoice[], step: HopSpec, inher
         .flatMap(match => datesIn(match[1] ?? match[2]));
     const metricClaims = spec?.metrics && (tableHeaders ? cells.flatMap((cell, index) => {
       const header = tableHeaders[index];
-      const date = datesIn(header)[0] ?? /(?<![\d-])\d{2}-\d{2}(?![\d-])/u.exec(header)?.[0];
-      if (answerDate && date && /^(?:[\d年月日号\-/]+)?(?:当日|单日|日)?(?:涨跌幅|涨幅|跌幅|增长率)(?:\(%\))?$/u.test(header)) {
+      const date = metricColumnDate(header);
+      if (answerDate && date) {
         if (date !== answerDate && date !== answerDate.slice(5)) return [];
         return metricValues("日涨跌幅:" + cell, spec.metrics!, true);
       }
       const label = header.replace(/\([^()]+\)/gu, "").replace(/^期间(?=收益)/u, "区间");
       const rankLabel = spec.ranking && /^(?:相对位置|同类分位|排名分位|名次占比)$/u.test(label) ? spec.metrics?.at(-1)?.[0] : undefined;
+      const nextMetric = spec.metrics!.flat().find(alias => /到下一次公布净值时的涨幅|到下一披露日的净值变化/u.test(alias));
+      const nextLabel = nextMetric && /^(?:次日(?:日)?增长率|下一次公布时|下一次公布净值|区间涨幅)$/u.test(label)
+        ? nextMetric : undefined;
+      const datePrefix = nextLabel ? new RegExp("^" + datePattern, "u") : undefined;
       const periodLabels = /^(?:(?:近|过去)[一二三四五六七八九十\d]+(?:个?月|年)|今年以来|年初至今)$/u.test(label)
         ? spec.metrics!.flatMap(aliases => {
           const matching = aliases.find(alias => canon(alias).startsWith(label));
           return matching ? [matching] : [];
         }) : [];
-      return metricValues((rankLabel ?? (periodLabels.length === 1 ? periodLabels[0] : label)) + ":" + cell, spec.metrics!, true);
+      if (/→|⟶|⇒|->|←|⟵|⇐|<-/u.test(cell)) return [];
+      return metricValues((nextLabel ?? rankLabel ?? (periodLabels.length === 1 ? periodLabels[0] : label)) + ":" +
+        (datePrefix ? cell.replace(datePrefix, "") : cell), spec.metrics!, true);
     }) : metricValues(content, spec.metrics));
     const rankColumn = tableHeaders?.findIndex(header => /名次|排名/u.test(header)) ?? -1;
     const sizeColumn = tableHeaders?.findIndex(header => /总数|(?:同类|样本|产品|基金)(?:数量|只数|样本量)/u.test(header)) ?? -1;
@@ -291,7 +318,7 @@ function naturalRows(lines: string[], choices: HopChoice[], step: HopSpec, inher
     rows.push({
       key, content, numericText: content, values: percentages(content.replace(
         /(?:不低于|不高于|不超过|高于|低于|大于|小于|未超过?|超过?|至少|至多|不到|[<>≥≤]=?)[+-]?\d+(?:\.\d+)?%/gu, "",
-      )), metrics: metricClaims,
+      ).replace(/(?:下跌|下滑|跌幅)(?:了|为|约|:)*?(\d+(?:\.\d+)?)%/gu, "、-$1%")), metrics: metricClaims,
       releaseDates, rankings,
     });
   };
@@ -304,7 +331,7 @@ function naturalRows(lines: string[], choices: HopChoice[], step: HopSpec, inher
     }
     if (cells.length > 1 && headers.length === cells.length) {
       const preferred = headers.map((header, column) => ({ header, column })).filter(({ header }) =>
-        !(separateReleaseDates && releaseLabel.test(header)) && !/下一(?:次|个)?(?:发布|披露)|期末|终止|结束|报告期|截止/u.test(header));
+        !(separateReleaseDates && releaseLabel.test(header)) && !/下一(?:次|个)?(?:公布|发布|披露)|次日|期末|终止|结束|报告期|截止/u.test(header));
       const byColumn = preferred.flatMap(({ column }) => {
         const keys = mentions(cells[column], choices);
         return keys.length === 1 ? [{ column, key: keys[0] }] : [];
@@ -356,7 +383,7 @@ function naturalRows(lines: string[], choices: HopChoice[], step: HopSpec, inher
 
 function namedHandoff(lines: string[], choices: HopChoice[]) {
   return unique(lines.flatMap(proseParts).flatMap(line => line.split(/[,，]/u)).flatMap(clause => {
-    const binding = /(?:沿用|承接|(?:刚才|上(?:一)?轮|前一轮)(?:的)?(?:获得(?:的)?结论|挑出|选出|选定|选中|胜出|获胜|选了|选的))(.*)/u.exec(clause);
+    const binding = /(?:沿用|承接|按上文指的|(?:刚才|上(?:一)?[轮题问]|前一轮)(?:的)?(?:获得(?:的)?结论|筛选出|挑出|选出|选定|选中|胜出|获胜|选了|选的|确定出))(.*)/u.exec(clause);
     return binding ? mentions(binding[1].split(/和|与|及|对比|相比|同时|另外/u)[0], choices) : [];
   }));
 }
@@ -364,7 +391,7 @@ function namedHandoff(lines: string[], choices: HopChoice[]) {
 function declaredGroup(lines: string[], count: number, candidatesIn: (text: string) => ReturnType<typeof mentionedSpans>) {
   const content = lines.slice(lines.findIndex(line => Boolean(line.trim())));
   const rankedTable = /^\s*\|/u.test(content[0] ?? "") && /^[\s:|-]*--[\s:|-]*$/u.test(content[1] ?? "");
-  const rankColumn = rankedTable ? tableCells(canon(content[0])).findIndex(cell => /^(?:序号|名次|排名|位次)$/u.test(cell)) : -1;
+  const rankColumn = rankedTable ? tableCells(canon(content[0])).findIndex(cell => /^(?:序号|名次|排名|位次|排序)$/u.test(cell)) : -1;
   if (rankedTable && (rankColumn < 0 || /^\s*\|/u.test(content[count + 2] ?? ""))) return [];
   const block = rankedTable ? content.slice(2, count + 2) : content.slice(0, count);
   if (block.length !== count || !rankedTable && /^\s*\d+[.)、]\s/u.test(content[count] ?? "")) return [];
@@ -462,9 +489,11 @@ function naturalSelection(lines: string[], choices: HopChoice[], separateRelease
     const group = topGroup.exec(sentence);
     if (group && !negative.test(sentence)) {
       const after = sentence.slice(group.index + group[0].length);
-      const list = listBinding.test(after)
+      const declared = listBinding.test(after);
+      const list = declared
         ? after.replace(listBinding, "").split(/[,，](?:其[中余他]|分别(?:为|是)|而|比)/u)[0] : sentence.slice(0, group.index);
-      selected[2].push(...candidatesIn(list).map(match => match.value));
+      const picks = candidatesIn(list);
+      if (picks.length) selected[declared ? 3 : 2].push(...picks.map(match => match.value));
       continue;
     }
     let namedSubject: string | undefined;
@@ -477,16 +506,37 @@ function naturalSelection(lines: string[], choices: HopChoice[], separateRelease
       const background = /^(?:在|于)(?:\d{4}-\d{2}-\d{2}|\d{1,2}月\d{1,2}[日号])(?:至|到)[^:]{0,22}?(?:期间|范围内|区间(?:内|中))/u.exec(clause);
       const keys = candidatesIn(clause).filter(key => key.index >= (background?.[0].length ?? 0));
       const seen = unique(keys.map(key => key.value));
+      const startsAt = /(?:首次|第一次)(?:出现)?(?:单日|当日)?(?:下跌|上涨|负增长|正增长)(?:在|的日期(?:是|为)|是在)/u.exec(clause);
+      if (startsAt) {
+        const pick = candidatesIn(clause.slice(startsAt.index + startsAt[0].length));
+        selected[3].push(...pick.map(key => key.value));
+        continue;
+      }
+      const leading = keys[0];
+      if (leading) {
+        const before = clause.slice(0, leading.index);
+        const after = clause.slice(leading.end).replace(/^\([^()]*\)/u, "");
+        if (/^(?:是|为|答案是|结论:)?$/u.test(before) &&
+            /^(?:(?:当[天日]|单日)(?:涨了|上涨了)$|的[^,，:]{0,26}(?:不到|低于|超过|高于)\d+(?:\.\d+)?%$)/u.test(after)) {
+          selected[2].push(leading.value);
+          continue;
+        }
+        if (!before && /^(?:符合条件|满足(?:这|两|双)?(?:个|项)?条件)$|^的(?:日|当日|单日)?(?:涨跌幅|涨幅|跌幅|回报|净值)?更[高低]$/u.test(after)) {
+          selected[3].push(leading.value);
+          continue;
+        }
+      }
       if (seen.length) {
         namedAlternatives = unique([...namedAlternatives, ...seen]).slice(-2);
       }
-      const binding = /(?:首选|建议选|应选|可以选|选的是|(?:(?:本步|本轮)?(?:答案|结果|结论)|起点|起始日)(?:是|为|:)|所以是|(?:最高|最低|最多|最早|最前|最靠前|最强|最好|首次(?:满足|达到|符合))(?:的(?:[日期基金产品天]+)?)?(?:是|为|[:=]))/u.exec(clause);
+      const binding = /(?:首选|建议选|应选|可以选|选的是|(?:(?:本步|本轮)?(?:答案|结果|结论)|起点|起始日)(?:是|为|:)|所以是|(?:最高|最低|最多|最早|最前|最靠前|最强|最好|首次(?:满足|达到|符合))(?:的(?:[日期基金产品天两三四二1234]+)?)?(?:是|为|[:=]))/u.exec(clause);
       if (binding) {
         if (/(?:上(?:一)?轮|前一轮|刚才|此前)(?:的)?$/u.test(clause.slice(0, binding.index))) continue;
         const following = clause.slice(binding.index + binding[0].length)
           .replace(/^(?:只有|仅有|唯有)(?:一|1)(?:只|个|天|家|项)[^:]{0,12}[:=]/u, "")
           .replace(/\([^()]*(?:\d%|百分点)[^()]*\)/gu, "").split(/(?:[:;]|因为|相比|相较|比起)/u)[0];
-        const explicit = /^(?:(?:本步|本轮)?(?:答案|结果|结论)|选的是|所以是)/u.test(binding[0]);
+        const explicit = /^(?:(?:本步|本轮)?(?:答案|结果|结论)|选的是|所以是)/u.test(binding[0]) ||
+          /最高的(?:两|三|四|二|[2-4])(?:天|日|只|家)/u.test(binding[0]);
         const selectedKeys = candidatesIn(following);
         if (selectedKeys.length || explicit) {
           const target = unique(selectedKeys.map(key => key.value));
@@ -522,7 +572,7 @@ function naturalSelection(lines: string[], choices: HopChoice[], separateRelease
 }
 
 export function readNaturalHopResult(answer: string, choices: HopChoice[]): string[] {
-  return naturalSelection(answer.split(/\r?\n/u), choices);
+  return naturalSelection(mainHopLines(answer.split(/\r?\n/u)), choices);
 }
 
 function naturalConclusion(lines: string[]): string {
@@ -566,20 +616,27 @@ export function scoreMultiHop(answer: string | string[], steps: HopSpec[]) {
   const hops = steps.map((step, index) => {
     const lines = Array.isArray(answer) ? answer[index].split(/\r?\n/u) : sections!.get(index + 1) ?? [];
     if (step.response_style === "natural" && Array.isArray(answer)) {
-      const observedResult = naturalSelection(lines, step.choices, step.comparisons.some(candidate => candidate.release_date));
+      const relevantLines = mainHopLines(lines).filter(line => !/^\s*>/u.test(line));
+      const observedResult = naturalSelection(relevantLines, step.choices, step.comparisons.some(candidate => candidate.release_date));
       const input = step.input;
       const peers = step.comparisons.map(row => row.key);
       const inheritedArePeers = input && !input.reference_only && peers.every(peer =>
         input.choices.some(choice => choice.value === peer.value));
       const expectedCandidates = peers.map(choice => choice.value);
       const expectedScope = input?.expected ?? expectedCandidates;
-      const relevantLines = lines.filter(line => !/^\s*>/u.test(line));
       const references = input && namedHandoff(relevantLines, input.choices);
       const pinnedSubject = references?.length === 1 && !input?.reference_only && !inheritedArePeers &&
         !/^\d{4}-\d{2}-\d{2}$/u.test(references[0]) ? references[0] : undefined;
       const { rows, compared, tableSubjects } = naturalRows(relevantLines, inheritedArePeers ? input.choices : peers, step, pinnedSubject);
+      const tableDateScope = input && input.choices.every(choice => /^\d{4}-\d{2}-\d{2}$/u.test(choice.value))
+        ? unique(relevantLines.flatMap((line, index) => /^\s*\|[\s:|-]+$/u.test(relevantLines[index + 1] ?? "") ?
+          tableCells(canon(line)).flatMap(cell => {
+            const date = metricColumnDate(cell);
+            return input.choices.filter(choice => date === choice.value || date === choice.value.slice(5)).map(choice => choice.value);
+          }) : [])) : [];
       const observedScope = input?.reference_only ? references! : !input || inheritedArePeers ? compared :
-        pinnedSubject ? unique([pinnedSubject, ...tableSubjects]) : naturalRows(relevantLines, input.choices, step).compared;
+        pinnedSubject ? unique([pinnedSubject, ...tableSubjects]) : tableDateScope.length ? unique([...tableDateScope, ...references!])
+          : naturalRows(relevantLines, input.choices, step).compared;
       // A compact answer can leave surrounding candidates and inherited context implicit.
       // Missing text supplies no handoff proof; the independent tool trace can verify it.
       const scope = (observedResult.length > 0 || compared.length > 0 || observedScope.length > 0) &&
