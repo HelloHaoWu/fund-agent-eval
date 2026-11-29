@@ -108,7 +108,7 @@ npm run eval:review -- \
 | **11 月 24 日** | 如何检验一个基金问答 Agent 的答案和证据？ | 建立事实题与开放题的评分约定，分别记录答案得分与工具取证。 [评测设计](docs/research/2026-11-24-eval-design.md) |
 | **11 月 25–26 日** | 业务问句和公开基准能否使用相同的查询环境？ | 保留业务问句，按原任务考点迁移公开题，统一数据时间、基金实体、指标和单位。用冻结 SQLite 联调筛选、分页、阈值及多轮查表。 [数据与工具联调](docs/research/2026-11-26-data-and-tooling.md) |
 | **11 月 28 日** | 失分来自取数、回答还是评分器？ | 合并版运行 110 题，106 题出分。逐题查看答复和 Trace，定位查询覆盖不足、跨轮对象错误、开放分析缺项和正文解析误扣。 [原本地版实测](docs/research/2026-11-28-eval-report.md) |
-| **11 月 29 日** | 评分器修订能否在固定记录上验证？ | 发布版重新实跑 110 题。固定答复、Trace 和 Judge 返回后修复评分器，补充合成反例，再从 GitHub 独立检出验证分差。 [评分器修订](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e) |
+| **11 月 29 日** | 旧版指标怎样把正确的答复计成失分？ | 发布版重新实跑 110 题后，固定答复、Trace 和 Judge 返回，逐项复核评分规则。修订正文抽取并补充反例，再从 GitHub 独立检出验证分差。 [评分器修订](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e) |
 
 ### 题目构成
 
@@ -121,22 +121,28 @@ npm run eval:review -- \
 | [REALFIN](https://openreview.net/pdf?id=0ni0z8Ttg6) | 17 | 按实体、指标与日期取数后进行比较和计算 |
 | [AgenticFinBench](https://github.com/NashnovaResearch/AgenticFinBench) | 14 | 开放金融分析及逐题评分量表 |
 
-### 评分器误扣案例
+### 评测设计缺陷与修订
 
-一次脱敏复核中，计算题的答复同时给出了正确的整数结论、取整前的中间值和超出条件的对照值。原评分器读取首句时给分，读取完整正文时扣分。固定原答复及取数记录后复现了误扣。修订后，评分器按数值在答复中的作用提取最终结论，并用错误结论和相互冲突的结论做反例验证。 [合成回归测试](packages/evaluator/test/verifier.test.mjs)
+旧版评分器会漏读自然语言答复里的正确结论，例如把取整前的数值和最终整数混在同一检查项里。修订后，脚本按数值在答复中的作用核对结论，并用错误结论和相互冲突的结论做回归测试。 [合成回归测试](packages/evaluator/test/verifier.test.mjs)
 
 ## 当前结果
 
-截至 **2026 年 11 月 29 日**，验证配置为 `deepseek-v4.1-flash-1017`、DSH、基金 MCP 和同一份冻结 SQLite。每题正文满分 10，整批以逐题原始得分之和除以 10 折算，Trace 取证另记。
+截至 **2026 年 11 月 29 日**，基于 `deepseek-v4.1-flash-1017`、DSH、基金 MCP 和冻结 SQLite 的实跑记录，离线复评修正了 **18 道题的评分误扣**。两列结果使用同一批 Agent 答复、Trace 和 Judge 返回。
 
-| 阶段 | 出分题数 | 正文结果 | 统计口径 |
+| 正文评分 | 题数 | 旧规则 | 修订后 |
 | --- | ---: | ---: | --- |
-| 原本地版实测 | 106 / 110 | 84.91% | 按已出分的 106 题计算 |
-| GitHub 发布版实测 `5503dad` | 110 / 110 | 97.00 / 110 | 原流程出分 108 题，另两道开放题用同一模型补判，增加逐字核对引用的提醒 |
-| 修订评分器后离线复评 | 110 / 110 | **101.38 / 110** | 沿用同一批答复、Trace 和 Judge 返回 |
-| GitHub 干净检出 `986ee28` 离线复核 | 110 / 110 | **101.38 / 110** | 18 题的分差、其余 92 题的分数及全部评分与取证项均一致 |
+| 事实题 | 70 | 64.78 / 70 | 68.86 / 70 |
+| 开放题 | 40 | 32.22 / 40 | 32.52 / 40 |
+| **合计** | **110** | **97.00 / 110** | **101.38 / 110** |
 
-复评后事实题 **68.86 / 70**，开放题 **32.52 / 40**。分差来自对同一批答复修正评分。开放题仍常见证据和机制解释不足，事实题仍可见多选、取错对象和跨轮衔接失误。 [原实测报告](docs/research/2026-11-28-eval-report.md) · [复现用代码版本](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e)
+每题正文满分 10，表中分数按原始得分之和除以 10 折算。Trace 单独核验，两类有明确调用证据的失误是：
+
+- **目标数据缺失后改答另一只基金。** 工具未返回目标基金的区间收益，正文随后给出了另一只基金的收益。
+- **递进问答查错对象。** 上一轮已选定候选基金，下一轮实际查询漏掉其中一只，并查了候选范围外的产品。
+
+从 GitHub 独立检出 `986ee28` 后，同一批记录的复评文件逐字节一致。开放题量表的适用范围与不同 Agent 之间的区分度仍待验证。 [复现用代码版本](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e)
+
+**早期实测口径。** 原本地版 106 道题出分，已出分题的得分率为 84.91%。后来发布版 `5503dad` 完成 110 道答复，原判分流程出分 108 道，另两道开放题使用同一模型补判，并增加了逐字核对引用的提醒。表格两列使用这批已保存的 110 题记录。 [原本地版实测报告](docs/research/2026-11-28-eval-report.md)
 
 ## 仓库结构
 
@@ -163,4 +169,6 @@ npm run eval:review -- \
 
 **Fund Agent Eval** is a TypeScript framework for evaluating fund research agents. It runs natural-language tasks through DSH, gives the agent read-only access to snapshot data through an MCP server, and records answer scores alongside evidence from the tool trace.
 
-The local benchmark contains **110 tasks**. Regrading the same saved runs after fixing the verifier changed 18 scores and produced **101.38 / 110**. A clean checkout of [`986ee28`](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e) reproduced the result without calling the model again. The repository includes the evaluation code, schemas, synthetic tests, and redacted research notes. The benchmark and original run records are kept locally.
+On the 110-task local benchmark, the original scoring rules undercredited correct content in 18 responses. Regrading the same saved runs raised the score from **97.00 / 110** to **101.38 / 110**, and a clean checkout reproduced the full result without calling the model again. This experiment measures the effect of a verifier correction on fixed responses. [Verifier revision](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e)
+
+The repository includes the evaluation code, schemas, synthetic tests, and redacted research notes. The benchmark and original run records are kept locally.
