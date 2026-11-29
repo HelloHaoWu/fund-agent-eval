@@ -1,0 +1,25 @@
+{
+  "name": "fund-agent-eval",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @fund-agent-eval/fund-mcp && npm run build -w @fund-agent-eval/evaluator",
+    "test": "npm run build && node --test packages/*/test/*.test.mjs",
+    "eval": "node packages/evaluator/src/cli.ts",
+    "eval:review": "node packages/evaluator/src/grading/review.ts",
+    "data:validate": "node tools/data/validate-batch.ts",
+    "db:init": "node tools/data/init-fund-db.ts",
+    "db:import": "node tools/data/import-observations.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "5.9.3"
+  }
+}

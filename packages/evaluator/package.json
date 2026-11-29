@@ -1,0 +1,12 @@
+{
+  "name": "@fund-agent-eval/evaluator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fund-agent-eval/fund-mcp": "0.1.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

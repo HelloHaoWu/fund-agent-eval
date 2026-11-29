@@ -1,0 +1,24 @@
+{
+  "name": "@fund-agent-eval/fund-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.2.0",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.2.0"
+  },
+  "exports": {
+    "./cli": "./dist/index.js",
+    "./history": "./dist/data/fund-history.js"
+  }
+}

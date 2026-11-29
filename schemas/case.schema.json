@@ -1,0 +1,1224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fund Agent Evaluation Case",
+  "description": "Version 2 case contract. The evaluator uses gold and checks for scoring after the agent has answered. The run and scoring records are linked by case_id.",
+  "$comment": "Validate unique check IDs, resolvable JSON Pointers, a 10-point grading budget, and consistency between the fixture and gold.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "case_id",
+    "task",
+    "fixture",
+    "gold",
+    "checks"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "topic9.eval_case.v2"
+    },
+    "case_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "稳定且唯一的单题 ID。"
+    },
+    "task": {
+      "$ref": "#/$defs/task"
+    },
+    "fixture": {
+      "$ref": "#/$defs/fixture"
+    },
+    "gold": {
+      "type": "object",
+      "description": "标准答案、题意、参考事实与量表所在位置。"
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/check"
+      },
+      "minItems": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "task": {
+            "properties": {
+              "evaluation_type": {
+                "const": "factual"
+              }
+            },
+            "required": [
+              "evaluation_type"
+            ]
+          }
+        },
+        "required": [
+          "task"
+        ]
+      },
+      "then": {
+        "properties": {
+          "gold": {
+            "$ref": "#/$defs/factual_gold"
+          },
+          "checks": {
+            "items": {
+              "if": {
+                "properties": {
+                  "target": {
+                    "const": "final_answer"
+                  }
+                },
+                "required": [
+                  "target"
+                ]
+              },
+              "then": {
+                "required": [
+                  "points"
+                ]
+              }
+            },
+            "contains": {
+              "properties": {
+                "target": {
+                  "const": "final_answer"
+                }
+              },
+              "required": [
+                "target"
+              ]
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "gold": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/open_gold"
+              },
+              {
+                "$ref": "#/$defs/agentic_finbench_gold"
+              }
+            ]
+          },
+          "checks": {
+            "items": {
+              "if": {
+                "properties": {
+                  "method": {
+                    "const": "llm_rubric"
+                  }
+                },
+                "required": [
+                  "method"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "target": {
+                    "const": "final_answer"
+                  },
+                  "points": {
+                    "enum": [
+                      8,
+                      10
+                    ]
+                  },
+                  "expected_ref": {
+                    "const": "#/gold/rubric"
+                  }
+                },
+                "required": [
+                  "points"
+                ]
+              },
+              "else": {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "points"
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "method",
+                      "points"
+                    ],
+                    "properties": {
+                      "method": {
+                        "enum": [
+                          "open_prose_nav_numbers",
+                          "answer_prose_open_metrics",
+                          "answer_capture_open_facts"
+                        ]
+                      },
+                      "points": {
+                        "const": 2
+                      },
+                      "target": {
+                        "const": "final_answer"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "contains": {
+              "properties": {
+                "method": {
+                  "const": "llm_rubric"
+                }
+              },
+              "required": [
+                "method"
+              ]
+            },
+            "minContains": 1,
+            "maxContains": 1
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluation_type",
+        "category",
+        "question",
+        "context",
+        "origin"
+      ],
+      "properties": {
+        "evaluation_type": {
+          "enum": [
+            "factual",
+            "open_analysis"
+          ]
+        },
+        "category": {
+          "enum": [
+            "fund_selection",
+            "fund_analysis",
+            "fund_comparison",
+            "manager_selection",
+            "manager_analysis",
+            "company_selection",
+            "company_analysis"
+          ]
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Agent 可见题面。"
+        },
+        "turns": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "按顺序每轮只发送一条问句。question 与首轮相同。后续轮次携带此前实际对话。"
+        },
+        "context": {
+          "type": [
+            "object",
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "$ref": "#/$defs/origin"
+        }
+      }
+    },
+    "origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "source_id",
+        "source_ref"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "open_benchmark_adapted",
+            "real_mcp_replay",
+            "synthetic",
+            "mcp_capture_adapted"
+          ]
+        },
+        "benchmark": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "原 benchmark 题号或原录制记录 ID。"
+        },
+        "source_ref": {
+          "type": "string",
+          "minLength": 1,
+          "description": "本地路径或可回查的官方地址。"
+        },
+        "adaptation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "原题保留和修改了哪些要素。"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "open_benchmark_adapted"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "benchmark",
+              "adaptation"
+            ]
+          }
+        }
+      ]
+    },
+    "fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "as_of",
+        "coverage",
+        "records"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "frozen_public_data",
+            "mixed",
+            "synthetic",
+            "captured_mcp"
+          ]
+        },
+        "as_of": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "数据截止日。题目未指定日期时可为 null，实际统计日期仍保留在记录中。"
+        },
+        "coverage": {
+          "enum": [
+            "complete_for_case",
+            "captured_only",
+            "unknown"
+          ],
+          "description": "完整性仅相对于本题指定范围。"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          },
+          "description": "冻结字段的显示名称、单位、统计周期、精度或键映射。"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "题面要求的对象范围。无需逐家列出全基金池。",
+      "required": [
+        "kind"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "explicit_candidate_set",
+                  "single_fund"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "fund_ids"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "single_fund"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "fund_ids": {
+                "maxItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "explicit_entities"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "entity_ids"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "fund_pool",
+            "explicit_candidate_set",
+            "single_fund",
+            "explicit_entities",
+            "captured_entity_pool"
+          ]
+        },
+        "fund_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "entity_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "intent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "as_of"
+      ],
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "as_of": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "数据截止日。题目未指定日期时可为 null，实际统计日期仍保留在记录中。"
+        },
+        "where": {
+          "$ref": "#/$defs/condition"
+        },
+        "requested_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "sort": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "direction"
+          ],
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1
+            },
+            "direction": {
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          }
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "all"
+          ],
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/condition"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "any"
+          ],
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/condition"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "op",
+            "value"
+          ],
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1
+            },
+            "period": {
+              "type": "string",
+              "minLength": 1
+            },
+            "op": {
+              "enum": [
+                "eq",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "prefix"
+              ]
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "unit": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "可独立核对的参考事实。百分数的 4 表示 4%。",
+      "required": [
+        "entity_id",
+        "field",
+        "value",
+        "evidence_ref"
+      ],
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "稳定的金融实体标识，代码保留前导零。"
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1
+        },
+        "period": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "as_of": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "数据截止日。题目未指定日期时可为 null，实际统计日期仍保留在记录中。"
+        },
+        "evidence_ref": {
+          "type": "string",
+          "pattern": "^#/",
+          "description": "以 #/ 起步的单题内 JSON Pointer，例如 #/gold/expected_answer/fund_ids。"
+        }
+      }
+    },
+    "expected_answer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "coverage",
+            "fund_ids"
+          ],
+          "properties": {
+            "kind": {
+              "const": "fund_list"
+            },
+            "coverage": {
+              "enum": [
+                "case_pool",
+                "first_page",
+                "captured_pool"
+              ]
+            },
+            "fund_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "facts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/fact"
+              }
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "facts"
+          ],
+          "properties": {
+            "kind": {
+              "const": "facts"
+            },
+            "facts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/fact"
+              },
+              "minItems": 1
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "coverage",
+            "entity_ids"
+          ],
+          "properties": {
+            "kind": {
+              "const": "entity_list"
+            },
+            "coverage": {
+              "const": "captured_pool"
+            },
+            "entity_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          }
+        }
+      ]
+    },
+    "hop_choice": {
+      "type": "object",
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "percentage": {
+          "type": "number"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "factual_gold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "intent",
+        "expected_answer"
+      ],
+      "properties": {
+        "intent": {
+          "$ref": "#/$defs/intent"
+        },
+        "expected_answer": {
+          "$ref": "#/$defs/expected_answer"
+        },
+        "multi_hop": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "comparisons",
+              "output",
+              "choices"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "response_style": {
+                "const": "natural"
+              },
+              "comparisons": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "values"
+                  ],
+                  "properties": {
+                    "key": {
+                      "$ref": "#/$defs/hop_choice"
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    },
+                    "metrics": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    },
+                    "required_metrics": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "ranking": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "release_date": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              },
+              "choices": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/hop_choice"
+                }
+              },
+              "input": {
+                "type": "object",
+                "required": [
+                  "choices",
+                  "expected"
+                ],
+                "properties": {
+                  "choices": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/hop_choice"
+                    }
+                  },
+                  "expected": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  },
+                  "reference_only": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "hop_evidence": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/fact"
+            }
+          }
+        },
+        "finhopper": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "label",
+            "final_reference",
+            "reference_response",
+            "judge_prompt_template",
+            "final_judge_system_prompt",
+            "process_judge_system_prompt",
+            "steps"
+          ],
+          "properties": {
+            "label": {
+              "type": "string",
+              "minLength": 1
+            },
+            "final_reference": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reference_response": {
+              "type": "string",
+              "minLength": 1
+            },
+            "judge_prompt_template": {
+              "type": "string",
+              "minLength": 1
+            },
+            "final_judge_system_prompt": {
+              "type": "string",
+              "minLength": 1
+            },
+            "process_judge_system_prompt": {
+              "type": "string",
+              "minLength": 1
+            },
+            "steps": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "label",
+                  "answer",
+                  "evidence"
+                ],
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "answer": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "rubric_dimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "anchors"
+      ],
+      "properties": {
+        "id": {
+          "enum": [
+            "task_completion",
+            "method",
+            "evidence",
+            "reasoning",
+            "limitations"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "anchors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "0",
+            "1",
+            "2"
+          ],
+          "properties": {
+            "0": {
+              "type": "string",
+              "minLength": 1,
+              "description": "缺失或错误。"
+            },
+            "1": {
+              "type": "string",
+              "minLength": 1,
+              "description": "部分达到。"
+            },
+            "2": {
+              "type": "string",
+              "minLength": 1,
+              "description": "达到本维度。"
+            }
+          }
+        }
+      }
+    },
+    "agentic_finbench_gold": {
+      "type": "object",
+      "required": [
+        "expected_facts",
+        "rubric"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "expected_facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fact"
+          }
+        },
+        "rubric": {
+          "type": "object",
+          "required": [
+            "format",
+            "positive",
+            "negative"
+          ],
+          "properties": {
+            "format": {
+              "const": "agenticfinbench_weighted"
+            },
+            "positive": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object"
+              }
+            },
+            "negative": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "open_gold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expected_facts",
+        "rubric"
+      ],
+      "properties": {
+        "expected_facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fact"
+          }
+        },
+        "rubric": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rubric_dimension"
+          },
+          "minItems": 4,
+          "maxItems": 5,
+          "allOf": [
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "const": "task_completion"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              },
+              "minContains": 1,
+              "maxContains": 1
+            },
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "const": "method"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              },
+              "minContains": 1,
+              "maxContains": 1
+            },
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "const": "evidence"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              },
+              "minContains": 1,
+              "maxContains": 1
+            },
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "const": "limitations"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              },
+              "minContains": 1,
+              "maxContains": 1
+            }
+          ]
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check_id",
+        "target",
+        "method",
+        "expected_ref"
+      ],
+      "properties": {
+        "check_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "题内唯一的检查 ID。"
+        },
+        "target": {
+          "enum": [
+            "final_answer",
+            "trace"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1,
+          "description": "评分器的检查方法名。缺少相应实现时应报配置错误。"
+        },
+        "points": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10,
+          "description": "该项满分。轨迹判决和开放题旁列事实核验省略此字段。"
+        },
+        "expected_ref": {
+          "type": "string",
+          "pattern": "^#/",
+          "description": "以 #/ 起步的单题内 JSON Pointer，例如 #/gold/expected_answer/fund_ids。"
+        },
+        "parameters": {
+          "type": "object",
+          "description": "按 method 填数值换算、精度、排序、等价路径等参数。"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "const": "trace"
+              }
+            },
+            "required": [
+              "target"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "points"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}
