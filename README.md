@@ -134,7 +134,7 @@ npm run eval:review -- \
 | 开放题 | 40 / 40 | 32.52 / 40 |
 | **合计** | **110 / 110** | **101.38 / 110** |
 
-从 GitHub 独立检出 `986ee28` 后，复用保存的答复、Trace 和 Judge 返回，复评文件逐字节一致。 [复现用代码版本](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e)
+从 GitHub 独立检出 `986ee28` 后，复用保存的答复、Trace 和 Judge 返回，复评文件逐字节一致。 [失分分析报告](docs/research/2026-11-30-evaluation-analysis.md) · [复现用代码版本](https://github.com/HelloHaoWu/fund-agent-eval/commit/986ee28520769d79ba8a240cb75f8fdf27caae2e)
 
 ## 仓库结构
 
